@@ -1,0 +1,132 @@
+# Adapted from https://github.com/wtsi-npg/samtools_container
+
+name: "Test build"
+
+# Temporary: build the images through docker/Makefile and smoke-test them on
+# pull requests. Nothing is pushed. To be replaced by build-and-publish on tag.
+on:
+  pull_request:
+    branches:
+      - devel
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash -e -o pipefail {0}
+
+    env:
+      DOCKER_PREFIX: "ghcr.io/makefile-test"
+      IRODS_VERSIONS: "4.2.11"
+      LATEST_IRODS_VERSION: "4.2.11"
+
+    steps:
+      - name: "Free disk space on the runner"
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be  # v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: false
+          swap-storage: false
+
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: "Set up Docker Buildx"
+        uses: docker/setup-buildx-action@v4
+
+      - name: "Dry run"
+        run: |
+          cd docker
+          git describe --always
+          make -n DOCKER_PREFIX=$DOCKER_PREFIX
+          echo "------ push"
+          make -n push DOCKER_PREFIX=$DOCKER_PREFIX
+
+      - name: "Build with make"
+        run: |
+          cd docker
+          docker buildx use default
+          make DOCKER_PREFIX=$DOCKER_PREFIX
+
+      - name: "Check tags"
+        run: |
+          tag=$(git describe --always)
+          docker images "$DOCKER_PREFIX/bcftools"
+          latest=$(docker image inspect -f '{{.Id}}' "$DOCKER_PREFIX/bcftools:latest")
+          want=$(docker image inspect -f '{{.Id}}' "$DOCKER_PREFIX/bcftools:$tag-irods-$LATEST_IRODS_VERSION")
+          [ "$latest" = "$want" ] || { echo "FAIL: latest is not the $LATEST_IRODS_VERSION image"; exit 1; }
+          echo "latest -> $tag-irods-$LATEST_IRODS_VERSION: OK"
+
+      - name: "Smoke test"
+        run: |
+          tag=$(git describe --always)
+          for v in $IRODS_VERSIONS; do
+            img="$DOCKER_PREFIX/bcftools:$tag-irods-$v"
+            echo "### $img"
+            docker run --rm "$img" bash -c '
+              set -e
+              . /etc/os-release; echo "$PRETTY_NAME"
+              dpkg-query -W irods-runtime
+              bcftools --version
+              bgzip --version | head -1
+              tabix --version | head -1
+              htsfile --version | head -1
+              echo "--- bcftools plugins"
+              bcftools plugin -l
+              echo "--- unresolved libraries"
+              status=0
+              for f in /usr/local/bin/* /usr/local/libexec/htslib/*.so /usr/local/libexec/bcftools/*.so; do
+                # Only ELF files: skip the helper scripts
+                head -c 4 "$f" | grep -q ELF || continue
+                if ldd "$f" | grep "not found"; then echo "FAIL: $f"; status=1; fi
+              done
+              exit $status'
+          done
+
+      - name: "iRODS plugin built"
+        run: |
+          tag=$(git describe --always)
+          for v in $IRODS_VERSIONS; do
+            docker run --rm "$DOCKER_PREFIX/bcftools:$tag-irods-$v" bash -c '
+              set -e
+              ls -l /usr/local/libexec/htslib/
+              test -f /usr/local/libexec/htslib/hfile_irods.so
+              grep -ao "hfile_plugin_init[a-z_]*" /usr/local/libexec/htslib/hfile_irods.so | sort -u'
+          done
+
+      - name: "Clean-up checks"
+        run: |
+          tag=$(git describe --always)
+          for v in $IRODS_VERSIONS; do
+            docker run --rm "$DOCKER_PREFIX/bcftools:$tag-irods-$v" bash -c '
+              set -e
+              [ "$LC_ALL" = "en_GB.UTF-8" ] || { echo "FAIL: LC_ALL not set"; exit 1; }
+              if [ -n "${DEBIAN_FRONTEND:-}" ]; then echo "FAIL: DEBIAN_FRONTEND set in image"; exit 1; fi
+              for p in gpg gpg-agent libssl-dev irods-dev; do
+                if dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "install ok installed"; then
+                  echo "FAIL: $p still installed"; exit 1
+                fi
+              done
+              n=$(find /var/lib/apt/lists -type f ! -name lock | wc -l)
+              [ "$n" -eq 0 ] || { echo "FAIL: apt lists not cleaned"; exit 1; }
+              echo "OK"'
+          done
+
+      - name: "Executables to wrap"
+        run: |
+          tag=$(git describe --always)
+          docker run --rm "$DOCKER_PREFIX/bcftools:$tag-irods-$LATEST_IRODS_VERSION" \
+            find /usr/local/bin -type f -perm -u+x -printf '%f\n' | sort
+
+      - name: "Image size"
+        if: always()
+        run: docker image ls "$DOCKER_PREFIX/bcftools"
