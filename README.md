@@ -27,6 +27,31 @@ same iRODS version.
 The images do not include Singularity wrappers. The executables are in
 `/usr/local/bin`; wrap only the ones you need.
 
+Main executables, the same set as the conda bcftools package provides:
+
+    bcftools
+    color-chrs.pl
+    gff2gff.py
+    guess-ploidy.py
+    plot-roh.py
+    run-roh.pl
+    vcfutils.pl
+
+Other executables, to wrap if needed:
+
+    annot-tsv        (htslib)
+    bgzip            (htslib)
+    gff2gff          (bcftools)
+    htsfile          (htslib)
+    plot-vcfstats    (bcftools)
+    ref-cache        (htslib)
+    roh-viz          (bcftools)
+    tabix            (htslib)
+    vrfs-variances   (bcftools)
+
+`libdeflate-gzip` and `libdeflate-gunzip` are also installed, as a side
+effect of building libdeflate; they are not meant to be wrapped.
+
 ## Build instructions
 
 A makefile is supplied that will build the images and add metadata based
