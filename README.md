@@ -13,8 +13,9 @@ Docker images of [bcftools](https://github.com/samtools/bcftools), with the
 files can be read from and written to iRODS with `irods:` paths.
 
 bcftools plugins are included. bcftools is built without GSL, so the
-`polysomy` command is not available. Perl, Python 3 and matplotlib are
-included for the bcftools helper scripts.
+`polysomy` command is not available. Perl, Python 3, matplotlib and
+gffutils are included for the bcftools helper scripts. `guess-ploidy.py` is
+patched to run with Python 3, like the other helper scripts.
 
 There is one image per iRODS client version, tagged
 `<release>-irods-<iRODS version>`. A client only works with a server of the

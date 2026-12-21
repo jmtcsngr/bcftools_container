@@ -2,8 +2,9 @@
 
 name: "Test build"
 
-# Temporary: build the images through docker/Makefile and smoke-test them on
-# pull requests. Nothing is pushed. To be replaced by build-and-publish on tag.
+# Temporary: build the images through docker/Makefile, smoke-test them and run
+# the iRODS tests in tests/ on pull requests. Nothing is pushed. To be
+# replaced by build-and-publish on tag.
 on:
   pull_request:
     branches:
@@ -13,6 +14,23 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    # iRODS server for the functional tests. Only 4.2.11 for now: a 4.3.4
+    # variant will need its own server, e.g. through a matrix.
+    services:
+      irods-server:
+        image: ghcr.io/wtsi-npg/ub-18.04-irods-4.2.11:latest
+        ports:
+          - "1247:1247"
+          - "20000-20199:20000-20199"
+        volumes:
+          - /dev/shm:/dev/shm
+        options: >-
+          --health-cmd "nc -z -v localhost 1247"
+          --health-start-period 60s
+          --health-interval 10s
+          --health-timeout 20s
+          --health-retries 6
 
     defaults:
       run:
@@ -120,6 +138,13 @@ jobs:
               [ "$n" -eq 0 ] || { echo "FAIL: apt lists not cleaned"; exit 1; }
               echo "OK"'
           done
+
+      - name: "iRODS tests"
+        run: |
+          tag=$(git describe --always)
+          IMAGE="$DOCKER_PREFIX/bcftools:$tag-irods-4.2.11" \
+          IRODS_NETWORK="container:${{ job.services.irods-server.id }}" \
+            tests/run-all.sh
 
       - name: "Executables to wrap"
         run: |

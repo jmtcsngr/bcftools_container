@@ -11,6 +11,9 @@ ARG IRODS_PKG_REV=1
 ARG HTSLIB_VERSION=1.24
 ARG BCFTOOLS_VERSION=1.24
 ARG DEFLATE_VERSION=1.25
+# For gff2gff.py: the last releases that support Python 3.6 (Ubuntu 18.04)
+ARG GFFUTILS_VERSION=0.10.1
+ARG PYFAIDX_VERSION=0.6.4
 
 FROM ${BASE_IMAGE} AS bcftools_build
 
@@ -21,6 +24,8 @@ ARG IRODS_PKG_REV
 ARG HTSLIB_VERSION
 ARG BCFTOOLS_VERSION
 ARG DEFLATE_VERSION
+ARG GFFUTILS_VERSION
+ARG PYFAIDX_VERSION
 
 RUN apt-get update && \
     apt-get upgrade -y && \
@@ -36,7 +41,11 @@ RUN apt-get update && \
       dirmngr \
       gpg \
       gpg-agent \
-      cmake
+      cmake \
+      python3 \
+      python3-pip \
+      python3-setuptools \
+      python3-setuptools-scm
 
 RUN . /etc/os-release && \
     mkdir -p /etc/apt/keyrings && \
@@ -74,15 +83,29 @@ RUN cd /tmp && \
     make && \
     make install
 
+# guess-ploidy.py asks for "python", which is Python 2 on Ubuntu 18.04;
+# patch it to use python3 like the other helper scripts.
+COPY patches/bcftools-${BCFTOOLS_VERSION}-guess-ploidy-python3.patch /tmp/
+
 # bcftools plugins are built by default; GSL is not enabled, so there is no
 # polysomy command (as in the conda package)
 RUN cd /tmp && \
     curl -sSL -O "https://github.com/samtools/bcftools/releases/download/${BCFTOOLS_VERSION}/bcftools-${BCFTOOLS_VERSION}.tar.bz2" && \
     tar xfj bcftools-${BCFTOOLS_VERSION}.tar.bz2 && \
     cd bcftools-${BCFTOOLS_VERSION} && \
+    patch -p1 < /tmp/bcftools-${BCFTOOLS_VERSION}-guess-ploidy-python3.patch && \
     ./configure --with-htslib=/tmp/htslib-${HTSLIB_VERSION} && \
     make -j"$(nproc)" && \
     make install
+
+# gffutils for gff2gff.py. Ubuntu 18.04 has no python3-gffutils, so install
+# it and pyfaidx with pip under /usr/local; their other runtime dependencies
+# come from apt in the final stage. pip itself is not kept.
+RUN pydir=$(python3 -c 'import sys; print("/usr/local/lib/python%d.%d/dist-packages" % sys.version_info[:2])') && \
+    pip3 install --no-cache-dir --no-deps --target "$pydir" \
+      "gffutils==${GFFUTILS_VERSION}" \
+      "pyfaidx==${PYFAIDX_VERSION}" && \
+    rm -rf "$pydir/bin"
 
 #
 # Next stage: make everything smaller
@@ -94,7 +117,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG IRODS_VERSION
 ARG IRODS_PKG_REV
 
-# perl, python3 and python3-matplotlib are for the bcftools helper scripts.
+# perl and the python3 packages are for the bcftools helper scripts;
+# python3-pkg-resources, -simplejson and -six are for gffutils and pyfaidx.
 # libcurl4 was renamed libcurl4t64 in Ubuntu 24.04.
 # gpg is only needed to add the iRODS apt repository; it is removed again afterwards.
 RUN . /etc/os-release && \
@@ -108,6 +132,9 @@ RUN . /etc/os-release && \
       perl \
       python3 \
       python3-matplotlib \
+      python3-pkg-resources \
+      python3-simplejson \
+      python3-six \
       locales && \
     locale-gen en_GB en_GB.UTF-8 && \
     localedef -i en_GB -c -f UTF-8 -A /usr/share/locale/locale.alias en_GB.UTF-8 && \
