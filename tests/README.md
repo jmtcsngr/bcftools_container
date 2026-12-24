@@ -15,9 +15,7 @@ Each test can also be run on its own, with the environment `lib.sh` lists.
 
 ## How they work
 
-Each tool call is its own `docker run -i`, with pipes and `tee` on the host. This is how
-the per-executable Singularity wrappers run bcftools in production. Containers run as the
-calling user, with a mounted home directory that holds `~/.irods`.
+Each tool call runs in its own container, with pipes and `tee` on the host.
 
 `setup.sh` builds a test-only image: the image under test plus `irods-icommands` of the
 same version. It is used to log in and to check results.
